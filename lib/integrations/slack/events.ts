@@ -166,12 +166,50 @@ export const slackEventManager = new SlackEventManager();
 export async function notifyDocumentView(
   data: Omit<SlackEventData, "eventType">,
 ) {
+  // Only notify on the first view of a document by a specific viewer
+  if (data.documentId && (data.viewerEmail || data.viewerId)) {
+    const existingViewCount = await prisma.view.count({
+      where: {
+        documentId: data.documentId,
+        viewType: "DOCUMENT_VIEW",
+        isArchived: false,
+        ...(data.viewerId
+          ? { viewerId: data.viewerId }
+          : { viewerEmail: data.viewerEmail }),
+      },
+    });
+
+    // If more than 1 view exists (the current one was already created), skip notification
+    if (existingViewCount > 1) {
+      return;
+    }
+  }
+
   await slackEventManager.processEvent({ ...data, eventType: "document_view" });
 }
 
 export async function notifyDataroomAccess(
   data: Omit<SlackEventData, "eventType">,
 ) {
+  // Only notify on the first access of a dataroom by a specific viewer
+  if (data.dataroomId && (data.viewerEmail || data.viewerId)) {
+    const existingViewCount = await prisma.view.count({
+      where: {
+        dataroomId: data.dataroomId,
+        viewType: "DATAROOM_VIEW",
+        isArchived: false,
+        ...(data.viewerId
+          ? { viewerId: data.viewerId }
+          : { viewerEmail: data.viewerEmail }),
+      },
+    });
+
+    // If more than 1 view exists (the current one was already created), skip notification
+    if (existingViewCount > 1) {
+      return;
+    }
+  }
+
   await slackEventManager.processEvent({
     ...data,
     eventType: "dataroom_access",
