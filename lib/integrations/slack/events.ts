@@ -166,9 +166,19 @@ export const slackEventManager = new SlackEventManager();
 export async function notifyDocumentView(
   data: Omit<SlackEventData, "eventType">,
 ) {
-  // Only send notification on the first view per viewer per document
-  if (data.documentId && (data.viewerEmail || data.viewerId)) {
-    const existingViewCount = await prisma.view.count({
+  // Only send notification on the first view per viewer per document.
+  // Concurrency-safe: the passed viewId must be the earliest non-archived
+  // view for this viewer + document. If two requests create their View rows
+  // before either notify runs, both queries see the same earliest row, so
+  // exactly one request (the one whose viewId matches) notifies.
+  // Anonymous viewers (no email or viewerId) and callers without viewId are
+  // not deduped and will notify on every view.
+  if (
+    data.viewId &&
+    data.documentId &&
+    (data.viewerEmail || data.viewerId)
+  ) {
+    const earliestView = await prisma.view.findFirst({
       where: {
         documentId: data.documentId,
         isArchived: false,
@@ -176,11 +186,11 @@ export async function notifyDocumentView(
           ? { viewerId: data.viewerId }
           : { viewerEmail: data.viewerEmail }),
       },
+      orderBy: [{ viewedAt: "asc" }, { id: "asc" }],
+      select: { id: true },
     });
 
-    // The current view is already persisted before this runs,
-    // so count > 1 means a prior view exists — skip notification
-    if (existingViewCount > 1) {
+    if (earliestView && earliestView.id !== data.viewId) {
       return;
     }
   }
@@ -191,9 +201,13 @@ export async function notifyDocumentView(
 export async function notifyDataroomAccess(
   data: Omit<SlackEventData, "eventType">,
 ) {
-  // Only send notification on the first dataroom access per viewer
-  if (data.dataroomId && (data.viewerEmail || data.viewerId)) {
-    const existingViewCount = await prisma.view.count({
+  // See notifyDocumentView above for the concurrency-safe dedup rationale.
+  if (
+    data.viewId &&
+    data.dataroomId &&
+    (data.viewerEmail || data.viewerId)
+  ) {
+    const earliestView = await prisma.view.findFirst({
       where: {
         dataroomId: data.dataroomId,
         viewType: "DATAROOM_VIEW",
@@ -202,9 +216,11 @@ export async function notifyDataroomAccess(
           ? { viewerId: data.viewerId }
           : { viewerEmail: data.viewerEmail }),
       },
+      orderBy: [{ viewedAt: "asc" }, { id: "asc" }],
+      select: { id: true },
     });
 
-    if (existingViewCount > 1) {
+    if (earliestView && earliestView.id !== data.viewId) {
       return;
     }
   }
