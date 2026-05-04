@@ -715,6 +715,7 @@ export async function POST(request: NextRequest) {
               teamId: link.teamId!,
               documentId,
               linkId,
+              viewId: newView.id,
               viewerEmail: email ?? undefined,
               viewerId: viewer?.id ?? undefined,
               teamIsPaused: isPaused,

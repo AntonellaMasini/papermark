@@ -166,12 +166,65 @@ export const slackEventManager = new SlackEventManager();
 export async function notifyDocumentView(
   data: Omit<SlackEventData, "eventType">,
 ) {
+  // Only send notification on the first view per viewer per document.
+  // Concurrency-safe: the passed viewId must be the earliest non-archived
+  // view for this viewer + document. If two requests create their View rows
+  // before either notify runs, both queries see the same earliest row, so
+  // exactly one request (the one whose viewId matches) notifies.
+  // Anonymous viewers (no email or viewerId) and callers without viewId are
+  // not deduped and will notify on every view.
+  if (
+    data.viewId &&
+    data.documentId &&
+    (data.viewerEmail || data.viewerId)
+  ) {
+    const earliestView = await prisma.view.findFirst({
+      where: {
+        documentId: data.documentId,
+        isArchived: false,
+        ...(data.viewerId
+          ? { viewerId: data.viewerId }
+          : { viewerEmail: data.viewerEmail }),
+      },
+      orderBy: [{ viewedAt: "asc" }, { id: "asc" }],
+      select: { id: true },
+    });
+
+    if (earliestView && earliestView.id !== data.viewId) {
+      return;
+    }
+  }
+
   await slackEventManager.processEvent({ ...data, eventType: "document_view" });
 }
 
 export async function notifyDataroomAccess(
   data: Omit<SlackEventData, "eventType">,
 ) {
+  // See notifyDocumentView above for the concurrency-safe dedup rationale.
+  if (
+    data.viewId &&
+    data.dataroomId &&
+    (data.viewerEmail || data.viewerId)
+  ) {
+    const earliestView = await prisma.view.findFirst({
+      where: {
+        dataroomId: data.dataroomId,
+        viewType: "DATAROOM_VIEW",
+        isArchived: false,
+        ...(data.viewerId
+          ? { viewerId: data.viewerId }
+          : { viewerEmail: data.viewerEmail }),
+      },
+      orderBy: [{ viewedAt: "asc" }, { id: "asc" }],
+      select: { id: true },
+    });
+
+    if (earliestView && earliestView.id !== data.viewId) {
+      return;
+    }
+  }
+
   await slackEventManager.processEvent({
     ...data,
     eventType: "dataroom_access",
